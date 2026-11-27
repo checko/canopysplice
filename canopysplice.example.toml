@@ -1,0 +1,18 @@
+[server]
+host = "127.0.0.1"
+port = 18180
+ui_backend = "bonsai"
+timeout_seconds = 180
+
+[backends.bonsai]
+base_url = "http://127.0.0.1:18080"
+api = "chat"
+# Omit upstream to use the single model loaded by this Prism server.
+# Only set vision = true if this installation has a working vision projector.
+models = [{ id = "bonsai", default = true }]
+
+# [backends.remote]
+# base_url = "https://api.provider.example/v1"
+# api = "responses"
+# api_key_env = "CANOPYSPLICE_REMOTE_KEY"
+# models = [{ id = "text", upstream = "provider-model", vision = false }]

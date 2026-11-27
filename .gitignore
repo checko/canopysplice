@@ -1,0 +1,20 @@
+# Machine-specific config and secrets
+/canopysplice.toml
+/canopysplice.local.toml
+.env
+.env.*
+!.env.example
+
+# Python and local tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.log
