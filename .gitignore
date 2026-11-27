@@ -3,7 +3,15 @@
 /canopysplice.local.toml
 .env
 .env.*
+.envrc
+*.env
+*.env.local
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.canopy-config-*
 
 # Python and local tooling
 .venv/
@@ -14,6 +22,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .coverage
+.coverage.*
 htmlcov/
 build/
 dist/

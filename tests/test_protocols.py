@@ -180,6 +180,61 @@ def test_responses_rejects_tool_requests(gateway):
     assert not calls
 
 
+@pytest.mark.parametrize(
+    ("status", "incomplete_details", "finish_reason"),
+    [("completed", None, "stop"), ("incomplete", {"reason": "max_output_tokens"}, "length")],
+)
+def test_responses_nonstream_accepts_null_error(
+    gateway, monkeypatch, status, incomplete_details, finish_reason
+):
+    monkeypatch.setenv("CANOPY_TEST_KEY", "fake-test-key")
+    client, _, respond = gateway
+    respond(
+        httpx.Response(
+            200,
+            json={
+                "status": status,
+                "error": None,
+                "incomplete_details": incomplete_details,
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}],
+            },
+        )
+    )
+    reply = client.post(PATH, json=request(stream=False))
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["model"] == "remote/text"
+    assert reply.json()["choices"][0] == {
+        "index": 0,
+        "message": {"role": "assistant", "content": "OK"},
+        "finish_reason": finish_reason,
+    }
+
+
+def test_responses_nonstream_rejects_non_null_error(gateway, monkeypatch):
+    monkeypatch.setenv("CANOPY_TEST_KEY", "fake-test-key")
+    client, _, respond = gateway
+    respond(
+        httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "error": {"message": "private upstream detail"},
+                "output": [],
+            },
+        )
+    )
+    reply = client.post(PATH, json=request(stream=False))
+    assert reply.status_code == 502
+    assert reply.json()["error"]["message"] == "Backend returned an invalid completion"
+
+
+def test_native_nonstream_still_rejects_null_error(gateway):
+    client, _, respond = gateway
+    respond(httpx.Response(200, json={"choices": [], "error": None}))
+    reply = client.post(PATH, json=request("remote_chat/chat", stream=False))
+    assert reply.status_code == 502
+
+
 def test_responses_nonstream_image_translation(gateway, monkeypatch):
     monkeypatch.setenv("CANOPY_TEST_KEY", "fake-test-key")
     client, calls, respond = gateway

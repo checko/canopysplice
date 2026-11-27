@@ -30,19 +30,22 @@ class Backend(Config):
     @field_validator("base_url")
     @classmethod
     def validate_base_url(cls, value: str) -> str:
-        url = httpx.URL(value)
+        message = "base_url must be an absolute HTTP(S) URL without userinfo, query, or fragment"
+        try:
+            url = httpx.URL(value)
+        except httpx.InvalidURL as exc:
+            raise ValueError(message) from exc
+        _, _, authority_and_path = value.partition("://")
+        authority, _, _ = authority_and_path.partition("/")
         if (
             url.scheme not in ("http", "https")
             or not url.host
+            or "@" in authority
             or url.userinfo
-            or url.query
-            or url.fragment
+            or "?" in value
+            or "#" in value
         ):
-            raise ValueError(
-                "base_url must be an absolute HTTP(S) URL without credentials or query"
-            )
-        if url.scheme == "http" and url.host not in ("127.0.0.1", "::1"):
-            raise ValueError("base_url must use HTTPS unless the host is 127.0.0.1 or ::1")
+            raise ValueError(message)
         return str(url).rstrip("/")
 
     def api_url(self, path: str) -> str:

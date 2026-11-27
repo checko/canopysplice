@@ -3,6 +3,54 @@ import json
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+
+from canopysplice.app import create_app
+from canopysplice.config import Settings
+
+
+def test_direct_http_backend_uses_configured_url_and_key(tmp_path, monkeypatch):
+    config = tmp_path / "gateway.toml"
+    config.write_text(
+        """
+[server]
+ui_backend = "local"
+
+[backends.local]
+base_url = "http://127.0.0.1:18080"
+models = [{id = "bonsai"}]
+
+[backends.direct]
+base_url = "http://model.example:8080/proxy/v1"
+api_key_env = "CANOPY_TEST_DIRECT_KEY"
+models = [{id = "chat", upstream = "upstream-chat"}]
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CANOPY_TEST_DIRECT_KEY", "fake-test-key")
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={"model": "upstream-chat", "choices": []})
+
+    app = create_app(Settings.from_file(config), transport=httpx.MockTransport(handle))
+    with TestClient(app, base_url="http://localhost:18180") as client:
+        models = client.get("/v1/models").json()["data"]
+        assert [model["id"] for model in models] == ["local/bonsai", "direct/chat"]
+        assert calls == []
+        reply = client.post(
+            "/v1/chat/completions",
+            json={"model": "direct/chat", "messages": [{"role": "user", "content": "hi"}]},
+            headers={"Authorization": "Bearer browser-token"},
+        )
+
+    assert reply.status_code == 200
+    assert reply.json()["model"] == "direct/chat"
+    (outbound,) = calls
+    assert str(outbound.url) == "http://model.example:8080/proxy/v1/chat/completions"
+    assert outbound.headers["authorization"] == "Bearer fake-test-key"
+    assert json.loads(outbound.content)["model"] == "upstream-chat"
 
 
 def test_catalog_matches_native_chat_routing(gateway):

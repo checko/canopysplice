@@ -1,8 +1,10 @@
 """Same-origin gateway for the bundled Prism UI."""
 
+import asyncio
 import json
 import os
 import re
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 
@@ -29,6 +31,7 @@ STATIC_PATH = re.compile(
     re.ASCII,
 )
 SPA_PATH = re.compile(r"/chat/[A-Za-z0-9_-]+\Z")
+MODEL_WATCH_KEEPALIVE_SECONDS = 15
 
 
 class NoUpstreamCookies(DefaultCookiePolicy):
@@ -47,7 +50,16 @@ def capabilities(model):
     }
 
 
-def create_app(settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None):
+def create_app(
+    settings: Settings,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    file_tokens: Mapping[str, str] | None = None,
+    shutdown_event: asyncio.Event | None = None,
+):
+    file_tokens = file_tokens or {}
+    if shutdown_event is None:
+        shutdown_event = asyncio.Event()
     routes = {
         f"{name}/{model.id}": (backend, model)
         for name, backend in settings.backends.items()
@@ -63,7 +75,7 @@ def create_app(settings: Settings, *, transport: httpx.AsyncBaseTransport | None
     def credentials(backend):
         if not backend.api_key_env:
             return {}
-        token = os.environ.get(backend.api_key_env)
+        token = os.environ.get(backend.api_key_env, file_tokens.get(backend.api_key_env))
         if not token or not token.isascii() or any(not 33 <= ord(c) <= 126 for c in token):
             raise ValueError("Backend credential missing or invalid")
         return {"Authorization": f"Bearer {token}"}
@@ -138,6 +150,24 @@ def create_app(settings: Settings, *, transport: httpx.AsyncBaseTransport | None
                 for key, (_, model) in routes.items()
             ],
         }
+
+    @app.get("/models/sse")
+    async def model_watcher():
+        # Prism retries on EOF. The catalog is static, so keep the watcher connected
+        # without inventing status events or contacting a backend.
+        async def events():
+            yield b": connected\n\n"
+            while not shutdown_event.is_set():
+                try:
+                    await asyncio.wait_for(shutdown_event.wait(), MODEL_WATCH_KEEPALIVE_SECONDS)
+                except TimeoutError:
+                    yield b": keepalive\n\n"
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/props")
     async def props(request: Request, model: str | None = None):
@@ -280,7 +310,10 @@ def create_app(settings: Settings, *, transport: httpx.AsyncBaseTransport | None
                 )
             await response.aread()
             payload = response.json()
-            if not isinstance(payload, dict) or "error" in payload:
+            # Responses includes an explicit null error on successful completions.
+            if not isinstance(payload, dict) or (
+                payload.get("error") is not None if adapted else "error" in payload
+            ):
                 return error(502, "Backend returned an invalid completion")
             return JSONResponse(
                 responses_completion(payload, key) if adapted else {**payload, "model": key}

@@ -12,6 +12,7 @@ api = "chat"
 models = [{ id = "bonsai", default = true }]
 
 # [backends.remote]
+# Set base_url to the provider's HTTP(S) API URL. Prefer HTTPS to protect prompts and keys.
 # base_url = "https://api.provider.example/v1"
 # api = "responses"
 # api_key_env = "CANOPYSPLICE_REMOTE_KEY"
